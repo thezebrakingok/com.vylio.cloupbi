@@ -32,12 +32,25 @@ class SocialRepository {
     final response = await client
         .from('posts')
         .select(
-          'id, body, image_url, tag, created_at, author_id, profiles(id, username, display_name, avatar_url)',
+          'id, body, image_url, tag, created_at, author_id, profiles(id, username, display_name, avatar_url), post_likes(count)',
         )
         .order('created_at', ascending: false)
         .limit(limit);
 
-    return List<Map<String, dynamic>>.from(response);
+    final posts = List<Map<String, dynamic>>.from(response);
+    if (posts.isEmpty) return posts;
+
+    // Solo los likes del usuario actual para los posts cargados.
+    final myLikes = await client
+        .from('post_likes')
+        .select('post_id')
+        .eq('user_id', SupabaseService.currentUser!.id)
+        .inFilter('post_id', posts.map((post) => post['id']).toList());
+    final likedIds = {for (final row in myLikes) row['post_id'].toString()};
+    return [
+      for (final post in posts)
+        {...post, 'liked_by_me': likedIds.contains(post['id'].toString())},
+    ];
   }
 
   Future<void> createPost({

@@ -1,9 +1,18 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/supabase_service.dart';
 
 class AuthService {
   const AuthService();
+
+  /// Enlace al que vuelve la app desde el correo de recuperación.
+  /// En Android/iOS es un deep link propio; en web vuelve a la misma URL.
+  /// Debe estar en Supabase > Authentication > URL Configuration > Redirect URLs.
+  static const recoveryRedirectUrl = 'com.vylio.cloupbi://reset-password';
+
+  static String? get _recoveryRedirectTo =>
+      kIsWeb ? Uri.base.origin : recoveryRedirectUrl;
 
   Stream<AuthState> get authStateChanges {
     final client = SupabaseService.client;
@@ -77,6 +86,16 @@ class AuthService {
       }
       email = resolved;
     }
-    await client.auth.resetPasswordForEmail(email);
+    await client.auth.resetPasswordForEmail(
+      email,
+      redirectTo: _recoveryRedirectTo,
+    );
+  }
+
+  /// Guarda la contraseña nueva del usuario con sesión de recuperación.
+  Future<void> updatePassword(String newPassword) async {
+    final client = SupabaseService.client;
+    if (client == null) throw StateError('Supabase no está configurado.');
+    await client.auth.updateUser(UserAttributes(password: newPassword));
   }
 }

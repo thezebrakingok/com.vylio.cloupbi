@@ -22,6 +22,14 @@ Cada perfil se relaciona con `auth.users.id`; las publicaciones, comentarios, fo
 
 Si el proyecto tiene activa la confirmación de correo, el registro crea la cuenta pero requiere confirmar el correo antes del primer acceso. La app ahora cambia automáticamente a la pantalla de inicio de sesión y muestra ese estado.
 
+## Recuperación de contraseña
+
+`resetPasswordForEmail` usa el redirect `com.vylio.cloupbi://reset-password` (en web, el origen de la página). Ese valor debe estar en **Supabase > Authentication > URL Configuration > Redirect URLs**. Al abrir el enlace, la app recibe el evento `passwordRecovery` y muestra la pantalla "Nueva contraseña". El `AndroidManifest.xml` declara el intent-filter correspondiente.
+
+## Likes del feed
+
+El feed trae el conteo con `post_likes(count)` (embed de PostgREST) y una segunda consulta a `post_likes` filtrada por `user_id` del usuario actual para marcar los posts que ya le gustaron. Requiere que `post_likes` tenga una política SELECT que permita leer todos los likes a usuarios autenticados.
+
 ## Publicaciones reales
 
 El feed no contiene historias, tendencias ni posts de ejemplo. Una publicación puede tener texto de hasta 500 caracteres y una imagen seleccionada desde el dispositivo. Las imágenes se suben al bucket público `post-media` con rutas separadas por usuario y las tablas mantienen RLS.
