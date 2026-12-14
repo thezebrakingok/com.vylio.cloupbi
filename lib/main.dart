@@ -60,6 +60,7 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   User? _user;
+  bool _recovering = false;
   StreamSubscription<AuthState>? _authSubscription;
 
   @override
@@ -67,7 +68,15 @@ class _AuthGateState extends State<AuthGate> {
     super.initState();
     _user = SupabaseService.currentUser;
     _authSubscription = const AuthService().authStateChanges.listen((state) {
-      if (mounted) setState(() => _user = state.session?.user);
+      if (!mounted) return;
+      setState(() {
+        _user = state.session?.user;
+        if (state.event == AuthChangeEvent.passwordRecovery) {
+          _recovering = true;
+        } else if (state.event == AuthChangeEvent.signedOut) {
+          _recovering = false;
+        }
+      });
     });
   }
 
@@ -85,10 +94,32 @@ class _AuthGateState extends State<AuthGate> {
     return StreamBuilder(
       stream: const AuthService().authStateChanges,
       builder: (context, snapshot) {
+        if (_recovering && _user != null) {
+          return NewPasswordPage(
+            onDone: _finishRecovery,
+            onCancel: () {
+              setState(() => _recovering = false);
+              const AuthService().signOut();
+            },
+          );
+        }
         if (_user == null) return AuthPage(onSignedIn: _refreshUser);
         return const HomeShell();
       },
     );
+  }
+
+  void _finishRecovery() {
+    if (!mounted) return;
+    setState(() => _recovering = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tu contraseña se actualizó correctamente.'),
+        ),
+      );
+    });
   }
 
   void _refreshUser() {
@@ -415,6 +446,173 @@ class _AuthPageState extends State<AuthPage> {
           .showSnackBar(SnackBar(content: Text(message)));
 }
 
+/// Valida la contraseña nueva y su confirmación. Devuelve el mensaje de error
+/// en español o null si es válida.
+String? validateNewPassword(String password, String confirmation) {
+  if (password.length < 6) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (password != confirmation) return 'Las contraseñas no coinciden.';
+  return null;
+}
+
+class NewPasswordPage extends StatefulWidget {
+  const NewPasswordPage({super.key, required this.onDone, this.onCancel});
+  final VoidCallback onDone;
+  final VoidCallback? onCancel;
+
+  @override
+  State<NewPasswordPage> createState() => _NewPasswordPageState();
+}
+
+class _NewPasswordPageState extends State<NewPasswordPage> {
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  final _auth = const AuthService();
+  bool _busy = false;
+  bool _obscure = true;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(28, 50, 28, 28),
+          children: [
+            const BrandMark(),
+            const SizedBox(height: 42),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0D10233F),
+                    blurRadius: 26,
+                    offset: Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Nueva contraseña',
+                    style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF172943),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Elegí una contraseña nueva para tu cuenta.',
+                    style: TextStyle(color: Color(0xFF7B8AA1), height: 1.35),
+                  ),
+                  const SizedBox(height: 24),
+                  TextField(
+                    controller: _password,
+                    obscureText: _obscure,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Contraseña nueva',
+                      prefixIcon: const Icon(Icons.lock_outline_rounded),
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                        icon: Icon(
+                          _obscure
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _confirm,
+                    obscureText: _obscure,
+                    onSubmitted: (_) => _submit(),
+                    decoration: const InputDecoration(
+                      labelText: 'Repetí la contraseña',
+                      prefixIcon: Icon(Icons.lock_reset_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _busy ? null : _submit,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFFF6B5F),
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                      ),
+                      child: _busy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Guardar contraseña'),
+                    ),
+                  ),
+                  if (widget.onCancel != null)
+                    Center(
+                      child: TextButton(
+                        onPressed: _busy ? null : widget.onCancel,
+                        child: const Text('Cancelar'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submit() async {
+    final error = validateNewPassword(_password.text, _confirm.text);
+    if (error != null) {
+      _show(error);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _auth.updatePassword(_password.text);
+      widget.onDone();
+    } catch (error) {
+      final message = error.toString().toLowerCase();
+      if (mounted) {
+        _show(
+          message.contains('same_password') || message.contains('different')
+              ? 'La contraseña nueva debe ser distinta a la anterior.'
+              : message.contains('session') || message.contains('jwt')
+              ? 'El enlace venció. Pedí uno nuevo desde “Olvidé mi contraseña”.'
+              : 'No pudimos cambiar la contraseña. Intentá de nuevo.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _show(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+}
+
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -543,7 +741,7 @@ class _HomeShellState extends State<HomeShell> {
     final oldValue = post.liked;
     setState(() {
       post.liked = !oldValue;
-      post.likes += post.liked ? 1 : -1;
+      post.likes = (post.likes + (post.liked ? 1 : -1)).clamp(0, 1 << 31);
     });
     try {
       if (post.liked) {
@@ -555,7 +753,7 @@ class _HomeShellState extends State<HomeShell> {
       if (!mounted) return;
       setState(() {
         post.liked = oldValue;
-        post.likes += oldValue ? 1 : -1;
+        post.likes = (post.likes + (oldValue ? 1 : -1)).clamp(0, 1 << 31);
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No pudimos actualizar el like.')),
@@ -2175,11 +2373,20 @@ class Post {
       handle: profile['username'] as String? ?? 'usuario',
       time: _relativeTime(created),
       text: map['body']?.toString() ?? '',
-      likes: 0,
+      likes: _likesFrom(map),
       image: map['image_url'] as String?,
       tag: map['tag'] as String?,
       authorId: map['author_id'] as String?,
-    );
+    )..liked = map['liked_by_me'] == true;
+  }
+
+  /// Lee el conteo de `post_likes(count)` de PostgREST: [{count: n}].
+  static int _likesFrom(Map<String, dynamic> map) {
+    final raw = map['post_likes'];
+    if (raw is List && raw.isNotEmpty && raw.first is Map) {
+      return (raw.first['count'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
   }
 
   static String _relativeTime(DateTime? date) {
