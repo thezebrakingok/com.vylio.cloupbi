@@ -196,10 +196,13 @@ class SocialRepository {
     if (client == null || user == null) {
       throw StateError('Debes iniciar sesión.');
     }
-    await client.from('post_likes').upsert({
-      'post_id': postId,
-      'user_id': user.id,
-    });
+    await client
+        .from('post_likes')
+        .upsert(
+          {'post_id': postId, 'user_id': user.id},
+          onConflict: 'post_id,user_id',
+          ignoreDuplicates: true,
+        );
   }
 
   Future<void> unlikePost(String postId) async {
@@ -221,10 +224,13 @@ class SocialRepository {
     if (client == null || user == null) {
       throw StateError('Debes iniciar sesión.');
     }
-    await client.from('follows').upsert({
-      'follower_id': user.id,
-      'following_id': profileId,
-    });
+    await client
+        .from('follows')
+        .upsert(
+          {'follower_id': user.id, 'following_id': profileId},
+          onConflict: 'follower_id,following_id',
+          ignoreDuplicates: true,
+        );
   }
 
   Future<void> unfollow(String profileId) async {
